@@ -1,0 +1,6 @@
+{
+  "name": "Bumen Bio Jelindo",
+  "description": "Aplikasi pemesanan, pelacakan langsung, penimbangan, dan pembayaran penjemputan minyak jelantah untuk pelanggan, driver, dan admin.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

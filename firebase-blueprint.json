@@ -1,0 +1,205 @@
+{
+  "entities": {
+    "PricingConfig": {
+      "title": "PricingConfig",
+      "description": "Global purchasing rates, promo banner, and public WhatsApp contact (NO PII).",
+      "type": "object",
+      "properties": {
+        "pricePerLiter": { "type": "integer" },
+        "pricePerJerigen": { "type": "integer" },
+        "litersPerJerigen": { "type": "integer" },
+        "minJerigen": { "type": "integer" },
+        "minLiters": { "type": "integer" },
+        "promoBannerTitle": { "type": "string" },
+        "promoBannerSubtitle": { "type": "string" },
+        "adminWhatsapp": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pricePerLiter", "pricePerJerigen", "litersPerJerigen", "minJerigen", "minLiters", "promoBannerTitle", "promoBannerSubtitle", "updatedBy", "updatedAt"]
+    },
+    "DriverWhitelistEntry": {
+      "title": "DriverWhitelistEntry",
+      "description": "Private admin-managed driver email registry keyed by encoded lowercase email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "updatedBy", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "PII-isolated user account for customer, driver, or admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["customer", "driver", "admin"] },
+        "vehiclePlate": { "type": "string" },
+        "vehicleType": { "type": "string" },
+        "bankName": { "type": "string" },
+        "bankAccount": { "type": "string" },
+        "balance": { "type": "integer" },
+        "driverAvailable": { "type": "boolean" },
+        "currentLat": { "type": "number" },
+        "currentLng": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "phone", "role", "vehiclePlate", "vehicleType", "bankName", "bankAccount", "balance", "driverAvailable", "currentLat", "currentLng", "createdAt", "updatedAt"]
+    },
+    "DriverPresence": {
+      "title": "DriverPresence",
+      "description": "Live driver telemetry; offline coordinates restricted to owner and admin.",
+      "type": "object",
+      "properties": {
+        "driverId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "vehiclePlate": { "type": "string" },
+        "vehicleType": { "type": "string" },
+        "driverAvailable": { "type": "boolean" },
+        "currentLat": { "type": "number" },
+        "currentLng": { "type": "number" },
+        "completedPickups": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["driverId", "displayName", "vehiclePlate", "vehicleType", "driverAvailable", "currentLat", "currentLng", "completedPickups", "updatedAt"]
+    },
+    "PickupOrder": {
+      "title": "PickupOrder",
+      "description": "Used cooking oil pickup booking; large weigh proof images live in /orders/{orderId}/proofs/weigh.",
+      "type": "object",
+      "properties": {
+        "orderCode": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "driverId": { "type": "string" },
+        "driverName": { "type": "string" },
+        "driverPhotoUrl": { "type": "string" },
+        "driverPlate": { "type": "string" },
+        "driverVehicle": { "type": "string" },
+        "driverLat": { "type": "number" },
+        "driverLng": { "type": "number" },
+        "etaMinutes": { "type": "integer" },
+        "pickupAddress": { "type": "string" },
+        "pickupLat": { "type": "number" },
+        "pickupLng": { "type": "number" },
+        "estimatedLiters": { "type": "integer" },
+        "estimatedJerigen": { "type": "integer" },
+        "pricingUnit": { "type": "string", "enum": ["liter", "jerigen"] },
+        "appliedPricePerLiter": { "type": "integer" },
+        "appliedPricePerJerigen": { "type": "integer" },
+        "estimatedTotal": { "type": "integer" },
+        "scheduleLabel": { "type": "string" },
+        "notes": { "type": "string" },
+        "actualLiters": { "type": "integer" },
+        "actualJerigen": { "type": "integer" },
+        "actualTotal": { "type": "integer" },
+        "hasWeighProof": { "type": "boolean" },
+        "customerApprovedWeigh": { "type": "boolean" },
+        "payoutMethod": { "type": "string" },
+        "payoutProofRef": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["searching", "driver_found", "en_route", "arrived", "picking_up", "weighed", "payment_processing", "completed", "cancelled"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderCode", "customerId", "customerName", "customerPhone", "pickupAddress", "pickupLat", "pickupLng", "estimatedLiters", "estimatedJerigen", "pricingUnit", "appliedPricePerLiter", "appliedPricePerJerigen", "estimatedTotal", "scheduleLabel", "notes", "customerApprovedWeigh", "payoutMethod", "status", "createdAt", "updatedAt"]
+    },
+    "WeighProof": {
+      "title": "WeighProof",
+      "description": "Lazy-loaded weighing proof image document with denormalized customerId and driverId.",
+      "type": "object",
+      "properties": {
+        "customerId": { "type": "string" },
+        "driverId": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerId", "driverId", "imageBase64", "updatedAt"]
+    },
+    "PaymentTransaction": {
+      "title": "PaymentTransaction",
+      "description": "Immutable digital payment proof record created upon admin payout verification.",
+      "type": "object",
+      "properties": {
+        "txCode": { "type": "string" },
+        "orderId": { "type": "string" },
+        "orderCode": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "driverId": { "type": "string" },
+        "driverName": { "type": "string" },
+        "actualLiters": { "type": "integer" },
+        "actualJerigen": { "type": "integer" },
+        "amount": { "type": "integer" },
+        "payoutMethod": { "type": "string" },
+        "payoutProofRef": { "type": "string" },
+        "verifiedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txCode", "orderId", "orderCode", "customerId", "customerName", "driverId", "driverName", "actualLiters", "actualJerigen", "amount", "payoutMethod", "payoutProofRef", "verifiedBy", "createdAt"]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "Customer balance withdrawal request validated against live user balance.",
+      "type": "object",
+      "properties": {
+        "reqCode": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "amount": { "type": "integer" },
+        "payoutMethod": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "proofRef": { "type": "string" },
+        "verifiedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reqCode", "customerId", "customerName", "amount", "payoutMethod", "status", "proofRef", "verifiedBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/driver_whitelist/{key}": {
+      "schema": { "$ref": "#/entities/DriverWhitelistEntry" },
+      "description": "Private driver email whitelist; owner can get own verified email key, admin manages list."
+    },
+    "/pricing/{configId}": {
+      "schema": { "$ref": "#/entities/PricingConfig" },
+      "description": "Singleton public pricing & promo configuration document ('current')."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles containing PII; owner and admin access only."
+    },
+    "/drivers/{driverId}": {
+      "schema": { "$ref": "#/entities/DriverPresence" },
+      "description": "Live driver location; offline GPS restricted to owner and admin."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/PickupOrder" },
+      "description": "Pickup orders synced across customer, authorized driver, and admin."
+    },
+    "/orders/{orderId}/proofs/{proofId}": {
+      "schema": { "$ref": "#/entities/WeighProof" },
+      "description": "Lazy-loaded weighing proof image subcollection."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/PaymentTransaction" },
+      "description": "Immutable completed payout receipts."
+    },
+    "/withdrawals/{reqId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequest" },
+      "description": "Customer balance withdrawal requests with server-verified balance cap."
+    }
+  }
+}

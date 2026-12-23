@@ -1,0 +1,732 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
+    }
+
+    function emailKey(email) {
+      return email.lower().replace('@', '_at_').replace('\\.', '_dot_');
+    }
+
+    function isAdminEmail() {
+      return hasVerifiedEmail() &&
+        request.auth.token.email.lower() == 'bukanrendy@gmail.com';
+    }
+
+    function isAdmin() {
+      return isAdminEmail() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isWhitelistedDriver() {
+      return hasVerifiedEmail() &&
+        exists(/databases/$(database)/documents/driver_whitelist/$(emailKey(request.auth.token.email)));
+    }
+
+    function isUserDriverRole() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'driver';
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidCoord(lat, lng) {
+      return (lat is float || lat is int) && lat >= -90 && lat <= 90 &&
+             (lng is float || lng is int) && lng >= -180 && lng <= 180;
+    }
+
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptInt(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
+    function isOptCoord(data, latField, lngField) {
+      return (!(latField in data) && !(lngField in data)) ||
+             ((latField in data) && (lngField in data) && isValidCoord(data[latField], data[lngField]));
+    }
+
+    function isValidPricing(data) {
+      return data.pricePerLiter is int && data.pricePerLiter >= 1000 && data.pricePerLiter <= 500000 &&
+             data.pricePerJerigen is int && data.pricePerJerigen >= 10000 && data.pricePerJerigen <= 5000000 &&
+             data.litersPerJerigen is int && data.litersPerJerigen >= 1 && data.litersPerJerigen <= 200 &&
+             data.minJerigen is int && data.minJerigen >= 1 && data.minJerigen <= 100 &&
+             data.minLiters is int && data.minLiters >= 1 && data.minLiters <= 10000 &&
+             data.promoBannerTitle is string && data.promoBannerTitle.size() <= 120 &&
+             data.promoBannerSubtitle is string && data.promoBannerSubtitle.size() <= 240 &&
+             isOptString(data, 'adminWhatsapp', 32) &&
+             data.updatedBy is string && data.updatedBy.size() <= 128 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.email is string && data.email.size() <= 128 &&
+             isOptString(data, 'photoUrl', 500) &&
+             data.phone is string && data.phone.size() <= 30 &&
+             data.role in ['customer', 'driver', 'admin'] &&
+             data.vehiclePlate is string && data.vehiclePlate.size() <= 30 &&
+             data.vehicleType is string && data.vehicleType.size() <= 50 &&
+             data.bankName is string && data.bankName.size() <= 40 &&
+             data.bankAccount is string && data.bankAccount.size() <= 60 &&
+             data.balance is int && data.balance >= 0 && data.balance <= 100000000000 &&
+             data.driverAvailable is bool &&
+             isValidCoord(data.currentLat, data.currentLng) &&
+             data.createdAt is timestamp &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDriverPresence(data) {
+      return data.driverId is string && data.driverId.size() >= 1 && data.driverId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             isOptString(data, 'photoUrl', 500) &&
+             data.vehiclePlate is string && data.vehiclePlate.size() <= 30 &&
+             data.vehicleType is string && data.vehicleType.size() <= 50 &&
+             data.driverAvailable is bool &&
+             isValidCoord(data.currentLat, data.currentLng) &&
+             data.completedPickups is int && data.completedPickups >= 0 && data.completedPickups <= 1000000 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOrderStatus(status) {
+      return status in [
+        'pending_verification',
+        'info_requested',
+        'searching',
+        'driver_found',
+        'en_route',
+        'arrived',
+        'picking_up',
+        'weighed',
+        'payment_processing',
+        'completed',
+        'rejected',
+        'cancelled'
+      ];
+    }
+
+    function expectedTotal(unit, pLiter, pJerigen, liters, jerigen) {
+      return (unit == 'jerigen' && jerigen > 0)
+        ? jerigen * pJerigen
+        : (liters > 0 ? liters * pLiter : jerigen * pJerigen);
+    }
+
+    function isOptNumber(data, field, minVal, maxVal) {
+      return !(field in data) || ((data[field] is float || data[field] is int) && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidOrder(data) {
+      return data.orderCode is string && data.orderCode.size() >= 3 && data.orderCode.size() <= 40 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+             data.customerPhone is string && data.customerPhone.size() <= 30 &&
+             isOptString(data, 'driverId', 128) &&
+             isOptString(data, 'driverName', 80) &&
+             isOptString(data, 'driverPhotoUrl', 500) &&
+             isOptString(data, 'driverPlate', 30) &&
+             isOptString(data, 'driverVehicle', 50) &&
+             isOptCoord(data, 'driverLat', 'driverLng') &&
+             isOptInt(data, 'etaMinutes', 0, 1440) &&
+             data.pickupAddress is string && data.pickupAddress.size() >= 3 && data.pickupAddress.size() <= 300 &&
+             isValidCoord(data.pickupLat, data.pickupLng) &&
+             data.estimatedLiters is int && data.estimatedLiters >= 0 && data.estimatedLiters <= 100000 &&
+             data.estimatedJerigen is int && data.estimatedJerigen >= 0 && data.estimatedJerigen <= 10000 &&
+             data.pricingUnit in ['liter', 'jerigen'] &&
+             data.appliedPricePerLiter is int && data.appliedPricePerLiter >= 1000 && data.appliedPricePerLiter <= 500000 &&
+             data.appliedPricePerJerigen is int && data.appliedPricePerJerigen >= 10000 && data.appliedPricePerJerigen <= 5000000 &&
+             data.estimatedTotal is int && data.estimatedTotal >= 0 && data.estimatedTotal <= 10000000000 &&
+             data.scheduleLabel is string && data.scheduleLabel.size() >= 1 && data.scheduleLabel.size() <= 80 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             isOptInt(data, 'actualLiters', 0, 100000) &&
+             isOptInt(data, 'actualJerigen', 0, 10000) &&
+             isOptInt(data, 'actualTotal', 0, 10000000000) &&
+             isOptString(data, 'weighProofBase64', 250000) &&
+             isOptBool(data, 'hasWeighProof') &&
+             data.customerApprovedWeigh is bool &&
+             data.payoutMethod is string && data.payoutMethod.size() <= 100 &&
+             isOptString(data, 'payoutProofRef', 120) &&
+             isValidOrderStatus(data.status) &&
+             data.createdAt is timestamp &&
+             isValidTimestamp(data.updatedAt) &&
+             isValidOrderVerificationFields(data);
+    }
+
+    function isValidOrderVerificationFields(data) {
+      return isOptString(data, 'customerType', 30) &&
+             isOptBool(data, 'phoneOtpVerified') &&
+             isOptString(data, 'locationLandmark', 200) &&
+             isOptString(data, 'recipientName', 80) &&
+             isOptNumber(data, 'gpsDriftKm', 0, 5000) &&
+             isOptBool(data, 'gpsDriftConfirmed') &&
+             isOptInt(data, 'jerigenSizeLiters', 1, 200) &&
+             isOptString(data, 'containerType', 60) &&
+             isOptString(data, 'oilCondition', 30) &&
+             isOptBool(data, 'isFiltered') &&
+             isOptBool(data, 'isMixedWithOther') &&
+             isOptString(data, 'preferredTimeSlot', 50) &&
+             isOptBool(data, 'personAvailable') &&
+             isOptString(data, 'vehicleAccess', 30) &&
+             isOptString(data, 'oilReadiness', 20) &&
+             isOptString(data, 'driverOilCondition', 30) &&
+             isOptString(data, 'driverNotes', 300) &&
+             isOptBool(data, 'hasBookingProofs') &&
+             isOptBool(data, 'hasExtraProof') &&
+             isOptBool(data, 'hasDriverPhotos') &&
+             isOptBool(data, 'consentAccepted') &&
+             isOptString(data, 'deviceInfo', 120) &&
+             (!( 'riskLevel' in data ) || data.riskLevel in ['LOW', 'MEDIUM', 'HIGH']) &&
+             isOptInt(data, 'riskScore', 0, 100) &&
+             (!('riskReasons' in data) || (data.riskReasons is list && data.riskReasons.size() <= 15)) &&
+             isOptBool(data, 'requiresAdminReview') &&
+             isOptBool(data, 'isFirstOrder') &&
+             isOptBool(data, 'flagProblematicHistory') &&
+             isOptString(data, 'verificationNote', 300) &&
+             isOptString(data, 'rejectionReason', 300) &&
+             isOptString(data, 'verifiedBy', 128);
+    }
+
+    function matchesCurrentPricing(data) {
+      return !exists(/databases/$(database)/documents/pricing/current) || (
+        data.appliedPricePerLiter == get(/databases/$(database)/documents/pricing/current).data.pricePerLiter &&
+        data.appliedPricePerJerigen == get(/databases/$(database)/documents/pricing/current).data.pricePerJerigen
+      );
+    }
+
+    function isValidProof(data) {
+      return data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.driverId is string && data.driverId.size() <= 128 &&
+             data.imageBase64 is string && data.imageBase64.size() >= 1 && data.imageBase64.size() <= 250000 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.action is string && data.action.size() >= 1 && data.action.size() <= 60 &&
+             data.actorId is string && data.actorId == request.auth.uid &&
+             data.actorRole in ['customer', 'driver', 'admin'] &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             data.note is string && data.note.size() <= 300 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidTransaction(data) {
+      return data.txCode is string && data.txCode.size() >= 3 && data.txCode.size() <= 40 &&
+             data.orderId is string && isValidId(data.orderId) &&
+             data.orderCode is string && data.orderCode.size() >= 3 && data.orderCode.size() <= 40 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+             data.driverId is string && data.driverId.size() <= 128 &&
+             data.driverName is string && data.driverName.size() <= 80 &&
+             data.actualLiters is int && data.actualLiters >= 0 && data.actualLiters <= 100000 &&
+             data.actualJerigen is int && data.actualJerigen >= 0 && data.actualJerigen <= 10000 &&
+             data.amount is int && data.amount >= 0 && data.amount <= 10000000000 &&
+             data.payoutMethod is string && data.payoutMethod.size() <= 100 &&
+             data.payoutProofRef is string && data.payoutProofRef.size() >= 1 && data.payoutProofRef.size() <= 120 &&
+             data.verifiedBy is string && data.verifiedBy.size() <= 128 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDriverWhitelistEntry(data) {
+      return data.email is string && data.email.size() >= 3 && data.email.size() <= 128 &&
+             data.updatedBy is string && data.updatedBy.size() <= 128 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWithdrawal(data) {
+      return data.reqCode is string && data.reqCode.size() >= 3 && data.reqCode.size() <= 40 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+             data.amount is int && data.amount >= 10000 && data.amount <= 10000000000 &&
+             data.payoutMethod is string && data.payoutMethod.size() >= 3 && data.payoutMethod.size() <= 120 &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             isOptString(data, 'proofRef', 120) &&
+             isOptString(data, 'verifiedBy', 128) &&
+             data.createdAt is timestamp &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Admin registry (read-only for self-check)
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // Private driver email whitelist (replaces storing driverEmails PII in public pricing/current)
+    match /driver_whitelist/{key} {
+      allow get: if isAdmin() || (hasVerifiedEmail() && key == emailKey(request.auth.token.email));
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(key) &&
+                               incoming().keys().hasAll(['email', 'updatedBy', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['email', 'updatedBy', 'updatedAt']) &&
+                               key == emailKey(incoming().email) &&
+                               isValidDriverWhitelistEntry(incoming());
+      allow delete: if isAdmin() && isValidId(key);
+    }
+
+    // Global public pricing & promo banner (NO PII)
+    match /pricing/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if false;
+      allow create: if isAdmin() && configId == 'current' &&
+                       incoming().keys().hasAll(['pricePerLiter', 'pricePerJerigen', 'litersPerJerigen', 'minJerigen', 'minLiters', 'promoBannerTitle', 'promoBannerSubtitle', 'updatedBy', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['pricePerLiter', 'pricePerJerigen', 'litersPerJerigen', 'minJerigen', 'minLiters', 'promoBannerTitle', 'promoBannerSubtitle', 'adminWhatsapp', 'updatedBy', 'updatedAt']) &&
+                       isValidPricing(incoming());
+      allow update: if isAdmin() && configId == 'current' &&
+                       incoming().keys().hasOnly(['pricePerLiter', 'pricePerJerigen', 'litersPerJerigen', 'minJerigen', 'minLiters', 'promoBannerTitle', 'promoBannerSubtitle', 'adminWhatsapp', 'updatedBy', 'updatedAt']) &&
+                       isValidPricing(incoming());
+      allow delete: if false;
+    }
+
+    // PII-isolated user accounts
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() && isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().uid == userId &&
+                       incoming().balance == 0 &&
+                       (
+                         incoming().role == 'customer' ||
+                         (incoming().role == 'driver' && (isAdmin() || isWhitelistedDriver())) ||
+                         (incoming().role == 'admin' && isAdmin())
+                       ) &&
+                       incoming().keys().hasAll(['uid', 'displayName', 'email', 'phone', 'role', 'vehiclePlate', 'vehicleType', 'bankName', 'bankAccount', 'balance', 'driverAvailable', 'currentLat', 'currentLng', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'phone', 'role', 'vehiclePlate', 'vehicleType', 'bankName', 'bankAccount', 'balance', 'driverAvailable', 'currentLat', 'currentLng', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() && isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'phone', 'role', 'vehiclePlate', 'vehicleType', 'bankName', 'bankAccount', 'balance', 'driverAvailable', 'currentLat', 'currentLng', 'updatedAt'])) ||
+                         (request.auth.uid == userId &&
+                          existing().role != 'admin' &&
+                          (
+                            incoming().role == existing().role ||
+                            incoming().role == 'customer' ||
+                            (incoming().role == 'driver' && isWhitelistedDriver())
+                          ) &&
+                          incoming().balance == existing().balance &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'phone', 'role', 'vehiclePlate', 'vehicleType', 'bankName', 'bankAccount', 'driverAvailable', 'currentLat', 'currentLng', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+
+      // Saved pickup addresses (strictly isolated to account owner or admin)
+      match /addresses/{addressId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+
+        allow create: if isSignedIn() && isValidId(userId) && isValidId(addressId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll(['userId', 'label', 'category', 'fullAddress', 'landmark', 'recipientName', 'lat', 'lng', 'isPrimary', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'label', 'category', 'fullAddress', 'landmark', 'recipientName', 'lat', 'lng', 'isPrimary', 'updatedAt']) &&
+                         incoming().label is string && incoming().label.size() >= 1 && incoming().label.size() <= 40 &&
+                         incoming().category in ['rumah', 'toko', 'restoran', 'gudang', 'lainnya'] &&
+                         incoming().fullAddress is string && incoming().fullAddress.size() >= 5 && incoming().fullAddress.size() <= 240 &&
+                         incoming().landmark is string && incoming().landmark.size() <= 120 &&
+                         incoming().recipientName is string && incoming().recipientName.size() <= 80 &&
+                         isValidCoord(incoming().lat, incoming().lng) &&
+                         incoming().isPrimary is bool &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow update: if isSignedIn() && isValidId(userId) && isValidId(addressId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['label', 'category', 'fullAddress', 'landmark', 'recipientName', 'lat', 'lng', 'isPrimary', 'updatedAt']) &&
+                         incoming().label is string && incoming().label.size() >= 1 && incoming().label.size() <= 40 &&
+                         incoming().category in ['rumah', 'toko', 'restoran', 'gudang', 'lainnya'] &&
+                         incoming().fullAddress is string && incoming().fullAddress.size() >= 5 && incoming().fullAddress.size() <= 240 &&
+                         incoming().landmark is string && incoming().landmark.size() <= 120 &&
+                         incoming().recipientName is string && incoming().recipientName.size() <= 80 &&
+                         isValidCoord(incoming().lat, incoming().lng) &&
+                         incoming().isPrimary is bool &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(addressId) &&
+                         request.auth.uid == userId;
+      }
+
+      // User issue / support reports (owner creates & reads, admin reads & updates status)
+      match /support_reports/{reportId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+
+        allow create: if isSignedIn() && isValidId(userId) && isValidId(reportId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == userId &&
+                         incoming().status == 'open' &&
+                         incoming().keys().hasAll(['userId', 'category', 'subject', 'message', 'status', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'category', 'subject', 'message', 'status', 'createdAt']) &&
+                         incoming().category is string && incoming().category.size() >= 2 && incoming().category.size() <= 40 &&
+                         incoming().subject is string && incoming().subject.size() >= 3 && incoming().subject.size() <= 100 &&
+                         incoming().message is string && incoming().message.size() >= 5 && incoming().message.size() <= 1000 &&
+                         isValidTimestamp(incoming().createdAt);
+
+        allow update: if isAdmin() && isValidId(userId) && isValidId(reportId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+                         incoming().status in ['open', 'in_progress', 'resolved'];
+
+        allow delete: if false;
+      }
+    }
+
+    // Operational driver telemetry (offline GPS restricted to owner or admin)
+    match /drivers/{driverId} {
+      allow get: if isSignedIn() && isValidId(driverId) && (
+        existing().driverAvailable == true ||
+        request.auth.uid == driverId ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.driverAvailable == true ||
+        resource.data.driverId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() && isValidId(driverId) &&
+                       (isAdmin() || (request.auth.uid == driverId && isUserDriverRole())) &&
+                       incoming().driverId == driverId &&
+                       incoming().completedPickups == 0 &&
+                       incoming().keys().hasAll(['driverId', 'displayName', 'vehiclePlate', 'vehicleType', 'driverAvailable', 'currentLat', 'currentLng', 'completedPickups', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['driverId', 'displayName', 'photoUrl', 'vehiclePlate', 'vehicleType', 'driverAvailable', 'currentLat', 'currentLng', 'completedPickups', 'updatedAt']) &&
+                       isValidDriverPresence(incoming());
+
+      allow update: if isSignedIn() && isValidId(driverId) &&
+                       isValidDriverPresence(incoming()) &&
+                       incoming().driverId == existing().driverId &&
+                       (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'vehiclePlate', 'vehicleType', 'driverAvailable', 'currentLat', 'currentLng', 'completedPickups', 'updatedAt'])) ||
+                         (request.auth.uid == driverId &&
+                          isUserDriverRole() &&
+                          incoming().completedPickups == existing().completedPickups &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'vehiclePlate', 'vehicleType', 'driverAvailable', 'currentLat', 'currentLng', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidId(driverId);
+    }
+
+    function canUpdateOrder(old, next, changed) {
+      let uid = request.auth.uid;
+      let isCustomer = old.customerId == uid;
+      let isDriver = 'driverId' in old && old.driverId == uid;
+      return (
+        // Tier 1: Admin verification, reschedule, reject, driver assign & 5-gate payout
+        (isAdmin() &&
+          changed.hasOnly([
+            'driverId', 'driverName', 'driverPhotoUrl', 'driverPlate', 'driverVehicle',
+            'driverLat', 'driverLng', 'etaMinutes',
+            'actualLiters', 'actualJerigen', 'actualTotal', 'hasWeighProof', 'hasDriverPhotos',
+            'customerApprovedWeigh', 'payoutMethod', 'payoutProofRef',
+            'scheduleLabel', 'preferredTimeSlot',
+            'verificationNote', 'rejectionReason', 'verifiedBy', 'flagProblematicHistory',
+            'status', 'updatedAt'
+          ]) &&
+          (next.status != 'completed' || (
+            old.status == 'payment_processing' &&
+            old.customerApprovedWeigh == true &&
+            ('actualLiters' in old && old.actualLiters > 0 || 'actualJerigen' in old && old.actualJerigen > 0) &&
+            (('hasWeighProof' in old && old.hasWeighProof == true) || ('weighProofBase64' in old && old.weighProofBase64.size() > 0))
+          ))) ||
+        // Tier 2a: Customer cancels before pickup starts
+        (isCustomer &&
+          old.status in ['pending_verification', 'info_requested', 'searching', 'driver_found'] &&
+          next.status == 'cancelled' &&
+          changed.hasOnly(['status', 'updatedAt'])) ||
+        // Tier 2b: Customer submits requested additional info
+        (isCustomer &&
+          old.status == 'info_requested' &&
+          next.status == 'pending_verification' &&
+          changed.hasOnly(['notes', 'status', 'updatedAt'])) ||
+        // Tier 2c: Customer approves weighing result & selects payout method
+        (isCustomer &&
+          old.status == 'weighed' &&
+          next.status == 'payment_processing' &&
+          next.customerApprovedWeigh == true &&
+          changed.hasOnly(['customerApprovedWeigh', 'payoutMethod', 'status', 'updatedAt'])) ||
+        // Tier 3a: Authorized driver accepts approved searching order only
+        (old.status == 'searching' &&
+          next.status == 'driver_found' &&
+          next.driverId == uid &&
+          changed.hasOnly([
+            'driverId', 'driverName', 'driverPhotoUrl', 'driverPlate', 'driverVehicle',
+            'driverLat', 'driverLng', 'etaMinutes', 'status', 'updatedAt'
+          ]) &&
+          isUserDriverRole() &&
+          exists(/databases/$(database)/documents/drivers/$(uid))) ||
+        // Tier 3b: Assigned driver updates live GPS position
+        (isDriver &&
+          old.status in ['driver_found', 'en_route', 'arrived', 'picking_up', 'weighed'] &&
+          next.status == old.status &&
+          changed.hasOnly(['driverLat', 'driverLng', 'etaMinutes', 'updatedAt'])) ||
+        // Tier 3c: Assigned driver advances pickup status
+        (isDriver &&
+          old.status in ['driver_found', 'en_route', 'arrived'] &&
+          next.status in ['en_route', 'arrived', 'picking_up'] &&
+          changed.hasOnly(['status', 'driverLat', 'driverLng', 'etaMinutes', 'updatedAt'])) ||
+        // Tier 3d: Assigned driver submits weighing result + photo flags
+        (isDriver &&
+          old.status in ['picking_up', 'weighed'] &&
+          next.status == 'weighed' &&
+          changed.hasOnly([
+            'actualLiters', 'actualJerigen', 'actualTotal',
+            'driverOilCondition', 'driverNotes',
+            'hasWeighProof', 'hasDriverPhotos', 'status', 'updatedAt'
+          ]) &&
+          ('actualLiters' in next) && next.actualLiters >= 0 &&
+          ('actualJerigen' in next) && next.actualJerigen >= 0 &&
+          ('actualTotal' in next) &&
+          next.actualTotal == expectedTotal(
+            old.pricingUnit,
+            old.appliedPricePerLiter,
+            old.appliedPricePerJerigen,
+            next.actualLiters,
+            next.actualJerigen
+          ))
+      );
+    }
+
+    function isValidOrderUpdateFields(next, changed) {
+      return isValidOrderStatus(next.status) &&
+             isValidTimestamp(next.updatedAt) &&
+             isValidOrderVerificationFields(next) &&
+             (!changed.hasAny(['driverId']) || isOptString(next, 'driverId', 128)) &&
+             (!changed.hasAny(['driverName']) || isOptString(next, 'driverName', 80)) &&
+             (!changed.hasAny(['driverPhotoUrl']) || isOptString(next, 'driverPhotoUrl', 500)) &&
+             (!changed.hasAny(['driverPlate']) || isOptString(next, 'driverPlate', 30)) &&
+             (!changed.hasAny(['driverVehicle']) || isOptString(next, 'driverVehicle', 50)) &&
+             (!changed.hasAny(['driverLat', 'driverLng']) || isOptCoord(next, 'driverLat', 'driverLng')) &&
+             (!changed.hasAny(['etaMinutes']) || isOptInt(next, 'etaMinutes', 0, 1440)) &&
+             (!changed.hasAny(['actualLiters']) || isOptInt(next, 'actualLiters', 0, 100000)) &&
+             (!changed.hasAny(['actualJerigen']) || isOptInt(next, 'actualJerigen', 0, 10000)) &&
+             (!changed.hasAny(['actualTotal']) || isOptInt(next, 'actualTotal', 0, 10000000000)) &&
+             (!changed.hasAny(['hasWeighProof']) || isOptBool(next, 'hasWeighProof')) &&
+             (!changed.hasAny(['customerApprovedWeigh']) || next.customerApprovedWeigh is bool) &&
+             (!changed.hasAny(['payoutMethod']) || (next.payoutMethod is string && next.payoutMethod.size() <= 100)) &&
+             (!changed.hasAny(['payoutProofRef']) || isOptString(next, 'payoutProofRef', 120)) &&
+             (!changed.hasAny(['notes']) || (next.notes is string && next.notes.size() <= 500)) &&
+             (!changed.hasAny(['scheduleLabel']) || (next.scheduleLabel is string && next.scheduleLabel.size() <= 80));
+    }
+
+    // Pickup orders
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (
+        existing().customerId == request.auth.uid ||
+        ('driverId' in existing() && existing().driverId == request.auth.uid) ||
+        (existing().status == 'searching' && isUserDriverRole()) ||
+        isAdmin()
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.customerId == request.auth.uid ||
+        resource.data.driverId == request.auth.uid ||
+        (resource.data.status == 'searching' && isUserDriverRole()) ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() && isValidId(orderId) &&
+                       incoming().customerId == request.auth.uid &&
+                       incoming().status in ['pending_verification', 'searching'] &&
+                       (incoming().status == 'pending_verification' ||
+                         (!('requiresAdminReview' in incoming()) || incoming().requiresAdminReview == false) &&
+                         (!('riskLevel' in incoming()) || incoming().riskLevel == 'LOW')) &&
+                       incoming().customerApprovedWeigh == false &&
+                       incoming().consentAccepted == true &&
+                       matchesCurrentPricing(incoming()) &&
+                       incoming().estimatedTotal == expectedTotal(
+                         incoming().pricingUnit,
+                         incoming().appliedPricePerLiter,
+                         incoming().appliedPricePerJerigen,
+                         incoming().estimatedLiters,
+                         incoming().estimatedJerigen
+                       ) &&
+                       incoming().keys().hasAll([
+                         'orderCode', 'customerId', 'customerName', 'customerPhone',
+                         'pickupAddress', 'pickupLat', 'pickupLng',
+                         'estimatedLiters', 'estimatedJerigen', 'pricingUnit',
+                         'appliedPricePerLiter', 'appliedPricePerJerigen', 'estimatedTotal',
+                         'scheduleLabel', 'notes', 'customerApprovedWeigh', 'consentAccepted',
+                         'payoutMethod', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'orderCode', 'customerId', 'customerName', 'customerPhone',
+                         'customerType', 'phoneOtpVerified',
+                         'pickupAddress', 'pickupLat', 'pickupLng',
+                         'locationLandmark', 'recipientName', 'gpsDriftKm', 'gpsDriftConfirmed',
+                         'estimatedLiters', 'estimatedJerigen', 'jerigenSizeLiters',
+                         'containerType', 'oilCondition', 'isFiltered', 'isMixedWithOther',
+                         'pricingUnit', 'appliedPricePerLiter', 'appliedPricePerJerigen', 'estimatedTotal',
+                         'scheduleLabel', 'preferredTimeSlot', 'personAvailable',
+                         'vehicleAccess', 'oilReadiness', 'notes',
+                         'hasWeighProof', 'hasBookingProofs', 'hasExtraProof', 'hasDriverPhotos',
+                         'customerApprovedWeigh', 'consentAccepted', 'deviceInfo',
+                         'riskLevel', 'riskScore', 'riskReasons', 'requiresAdminReview',
+                         'isFirstOrder', 'flagProblematicHistory',
+                         'verificationNote', 'rejectionReason', 'verifiedBy',
+                         'payoutMethod', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       (!('hasWeighProof' in incoming()) || incoming().hasWeighProof == false) &&
+                       (!('hasDriverPhotos' in incoming()) || incoming().hasDriverPhotos == false) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidOrder(incoming());
+
+      allow update: if isSignedIn() && isValidId(orderId) &&
+                       !(existing().status in ['completed', 'cancelled', 'rejected']) &&
+                       canUpdateOrder(existing(), incoming(), incoming().diff(existing()).affectedKeys()) &&
+                       isValidOrderUpdateFields(incoming(), incoming().diff(existing()).affectedKeys());
+
+      allow delete: if false;
+
+      // Lazy-loaded proof photos (booking proofs + driver weighing/location/oil proofs)
+      match /proofs/{proofId} {
+        allow get: if isSignedIn() && isValidId(orderId) && isValidId(proofId) && (
+          existing().customerId == request.auth.uid ||
+          existing().driverId == request.auth.uid ||
+          get(/databases/$(database)/documents/orders/$(orderId)).data.driverId == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if false;
+        allow create, update: if isSignedIn() && isValidId(orderId) &&
+                                 isValidProof(incoming()) &&
+                                 incoming().keys().hasAll(['customerId', 'driverId', 'imageBase64', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['customerId', 'driverId', 'imageBase64', 'updatedAt']) &&
+                                 (
+                                   isAdmin() ||
+                                   (
+                                     proofId in ['jerigen', 'oil_transparent', 'location_front', 'oil_extra'] &&
+                                     incoming().customerId == request.auth.uid &&
+                                     getAfter(/databases/$(database)/documents/orders/$(orderId)).data.customerId == request.auth.uid
+                                   ) ||
+                                   (
+                                     proofId in ['weigh', 'driver_location', 'driver_oil'] &&
+                                     incoming().driverId == request.auth.uid &&
+                                     get(/databases/$(database)/documents/orders/$(orderId)).data.driverId == request.auth.uid &&
+                                     incoming().customerId == get(/databases/$(database)/documents/orders/$(orderId)).data.customerId &&
+                                     get(/databases/$(database)/documents/orders/$(orderId)).data.status in ['picking_up', 'weighed']
+                                   )
+                                 );
+        allow delete: if false;
+      }
+
+      // Immutable audit logs (every state/data change permanently recorded with timestamp & actor)
+      match /audit_logs/{logId} {
+        allow get, list: if isSignedIn() && isValidId(orderId) && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/orders/$(orderId)).data.customerId == request.auth.uid ||
+          get(/databases/$(database)/documents/orders/$(orderId)).data.driverId == request.auth.uid
+        );
+        allow create: if isSignedIn() && isValidId(orderId) && isValidId(logId) &&
+                         isValidAuditLog(incoming()) &&
+                         incoming().keys().hasAll(['action', 'actorId', 'actorRole', 'actorName', 'note', 'createdAt']) &&
+                         incoming().keys().hasOnly(['action', 'actorId', 'actorRole', 'actorName', 'note', 'createdAt']) &&
+                         (
+                           isAdmin() ||
+                           getAfter(/databases/$(database)/documents/orders/$(orderId)).data.customerId == request.auth.uid ||
+                           get(/databases/$(database)/documents/orders/$(orderId)).data.driverId == request.auth.uid
+                         );
+        allow update, delete: if false;
+      }
+    }
+
+    // Immutable payment transactions ledger
+    match /transactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && (
+        existing().customerId == request.auth.uid ||
+        existing().driverId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.customerId == request.auth.uid ||
+        resource.data.driverId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isAdmin() && isValidId(txId) &&
+                       incoming().keys().hasAll([
+                         'txCode', 'orderId', 'orderCode', 'customerId', 'customerName',
+                         'driverId', 'driverName', 'actualLiters', 'actualJerigen',
+                         'amount', 'payoutMethod', 'payoutProofRef', 'verifiedBy', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'txCode', 'orderId', 'orderCode', 'customerId', 'customerName',
+                         'driverId', 'driverName', 'actualLiters', 'actualJerigen',
+                         'amount', 'payoutMethod', 'payoutProofRef', 'verifiedBy', 'createdAt'
+                       ]) &&
+                       isValidTransaction(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // Customer balance withdrawal requests (Tarik Uang)
+    match /withdrawals/{reqId} {
+      allow get: if isSignedIn() && isValidId(reqId) && (existing().customerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() && isValidId(reqId) &&
+                       incoming().customerId == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       incoming().proofRef == '' &&
+                       incoming().verifiedBy == '' &&
+                       exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                       incoming().amount <= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance &&
+                       incoming().keys().hasAll(['reqCode', 'customerId', 'customerName', 'amount', 'payoutMethod', 'status', 'proofRef', 'verifiedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['reqCode', 'customerId', 'customerName', 'amount', 'payoutMethod', 'status', 'proofRef', 'verifiedBy', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidWithdrawal(incoming());
+
+      allow update: if isAdmin() && isValidId(reqId) &&
+                       existing().status == 'pending' &&
+                       incoming().status in ['approved', 'rejected'] &&
+                       incoming().customerId == existing().customerId &&
+                       incoming().amount == existing().amount &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'proofRef', 'verifiedBy', 'updatedAt']) &&
+                       isValidWithdrawal(incoming());
+
+      allow delete: if false;
+    }
+  }
+}
